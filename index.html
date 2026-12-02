@@ -1,47 +1,167 @@
-
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <title>早出当番表</title>
-  <style>
-    body {
-      font-family: sans-serif;
-      background: #f4f7f5;
-      padding: 20px;
-    }
-    h2 { color: #205c43; }
-    #status {
-      background: white;
-      padding: 20px;
-      border-radius: 12px;
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<title>早出当番表</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  font-family: sans-serif;
+  background: #f4f7f5;
+  padding: 20px;
+  margin: 0;
+}
+h2 { color: #205c43; font-size: 22px; }
+.card {
+  background: white;
+  padding: 20px;
+  border-radius: 12px;
+  margin-bottom: 16px;
+}
+label {
+  display: block;
+  margin-top: 16px;
+  font-weight: bold;
+}
+input, select, button {
+  width: 100%;
+  padding: 14px;
+  margin-top: 8px;
+  font-size: 16px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+}
+button {
+  background: #205c43;
+  color: white;
+  border: none;
+  margin-top: 24px;
+  font-weight: bold;
+}
+button:disabled { opacity: 0.5; }
+#message {
+  margin-top: 16px;
+  white-space: pre-wrap;
+}
+</style>
 </head>
 <body>
-  <h2>放射線治療室 早出当番表</h2>
-  <div id="status">LINE接続確認中...</div>
-  <script>
-    async function init() {
-      const status = document.getElementById("status");
-      try {
-        await liff.init({
-          liffId: "2012913805-yRDWjfCG"
-        });
-        if (!liff.isLoggedIn()) {
-          liff.login();
-          return;
-        }
-        const profile = await liff.getProfile();
-        status.textContent =
-          "LINE接続成功：" + profile.displayName;
-      } catch (e) {
-        status.textContent = "接続エラー：" + e.message;
-      }
+
+<h2>放射線治療室 早出当番表</h2>
+
+<div id="status" class="card">
+  LINE接続確認中...
+</div>
+
+<form id="registration" class="card" hidden>
+  <h3>初回スタッフ登録</h3>
+
+  <label for="name">氏名</label>
+  <input id="name" required
+    placeholder="登録対象の姓を入力">
+
+  <label for="email">メールアドレス</label>
+  <input id="email" type="email" required
+    placeholder="example@gmail.com">
+
+  <label for="code">登録コード</label>
+  <input id="code" type="password" required
+    autocomplete="off"
+    placeholder="配布された登録コード">
+
+  <button id="submit" type="submit">
+    スタッフ登録
+  </button>
+
+  <div id="message" role="status"></div>
+</form>
+
+<script>
+const API_URL =
+  "https://script.google.com/macros/s/AKfycbzTnYjQ0js4Te0PVnn6MeqfSZsRwmMTZVCpQyN_R24fs6WLJEh7RuI0KYLR7jGxlq3j/exec";
+
+const LIFF_ID = "2012913805-yRDWjfCG";
+
+async function init() {
+  const status = document.getElementById("status");
+
+  try {
+    await liff.init({ liffId: LIFF_ID });
+
+    if (!liff.isLoggedIn()) {
+      liff.login();
+      return;
     }
-    init();
-  </script>
+
+    const profile = await liff.getProfile();
+
+    status.textContent =
+      "LINE接続成功：" + profile.displayName;
+
+    document.getElementById(
+      "registration"
+    ).hidden = false;
+
+  } catch (e) {
+    status.textContent =
+      "接続エラー：" + e.message;
+  }
+}
+
+document.getElementById("registration")
+  .addEventListener("submit", async function(e) {
+
+  e.preventDefault();
+
+  const button = document.getElementById("submit");
+  const message = document.getElementById("message");
+
+  button.disabled = true;
+  message.textContent = "登録処理中...";
+
+  try {
+    const idToken = liff.getIDToken();
+
+    if (!idToken) {
+      throw new Error("LINE認証情報を取得できません");
+    }
+
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      body: JSON.stringify({
+        action: "registerStaff",
+        idToken: idToken,
+        name: document.getElementById("name").value.trim(),
+        email: document.getElementById("email").value.trim(),
+        code: document.getElementById("code").value.trim()
+      })
+    });
+
+    const result = await response.json();
+
+    if (!result.success) {
+      throw new Error(result.message);
+    }
+
+    message.style.color = "#205c43";
+    message.textContent =
+      result.name + "さんの登録が完了しました。";
+
+    document.getElementById("code").value = "";
+
+  } catch (e) {
+    message.style.color = "#b91c1c";
+    message.textContent = "登録結果を確認してください：" + e.message;
+    button.disabled = false;
+  }
+});
+
+init();
+</script>
 </body>
 </html>
