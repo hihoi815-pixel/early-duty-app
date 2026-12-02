@@ -5,18 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <title>早出当番表</title>
+
 <style>
 * { box-sizing: border-box; }
 body {
   font-family: sans-serif;
   background: #f4f7f5;
-  padding: 20px;
-  margin: 0;
+  padding: 16px;
+  margin: 0 auto;
+  max-width: 800px;
+  color: #26352e;
 }
-h2 { color: #205c43; font-size: 22px; }
+[hidden] { display: none !important; }
+h2 {
+  color: #205c43;
+  font-size: 22px;
+}
+h3 { margin-top: 0; }
 .card {
   background: white;
-  padding: 20px;
+  padding: 18px;
   border-radius: 12px;
   margin-bottom: 16px;
 }
@@ -25,28 +33,104 @@ label {
   margin-top: 16px;
   font-weight: bold;
 }
-input, select, button {
+input, select, textarea, button {
   width: 100%;
-  padding: 14px;
+  padding: 12px;
   margin-top: 8px;
   font-size: 16px;
-  border: 1px solid #ccc;
+  border: 1px solid #ccd5cf;
   border-radius: 8px;
 }
 button {
   background: #205c43;
   color: white;
   border: none;
-  margin-top: 24px;
+  font-weight: bold;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.month-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.month-nav button {
+  width: 44px;
+  margin: 0;
+}
+#monthTitle {
+  font-size: 20px;
   font-weight: bold;
 }
-button:disabled { opacity: 0.5; }
-#message {
-  margin-top: 16px;
+.calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.weekday {
+  text-align: center;
+  font-size: 13px;
+  padding: 8px 0;
+}
+.day {
+  min-height: 70px;
+  background: #f5f7f5;
+  color: #26352e;
+  border: 1px solid #e2e8e3;
+  border-radius: 6px;
+  padding: 5px 1px;
+  margin: 0;
+  text-align: center;
+  overflow: hidden;
+  font-weight: normal;
+}
+.day-number {
+  font-size: 12px;
+}
+.assignee {
+  color: #205c43;
+  font-size: 12px;
+  font-weight: bold;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.sunday { color: #c24141; }
+.saturday { color: #3568a0; }
+.today {
+  border: 2px solid #205c43;
+}
+.selected {
+  background: #d9ebdf;
+}
+.empty {
+  min-height: 70px;
+}
+.delete {
+  background: #fff;
+  color: #b91c1c;
+  border: 1px solid #e6bcbc;
+}
+.secondary {
+  background: #edf2ee;
+  color: #205c43;
+}
+.message {
+  margin-top: 12px;
   white-space: pre-wrap;
+  font-size: 14px;
+}
+.caption {
+  color: #68756e;
+  font-size: 13px;
 }
 </style>
 </head>
+
 <body>
 
 <h2>放射線治療室 早出当番表</h2>
@@ -71,12 +155,66 @@ button:disabled { opacity: 0.5; }
     autocomplete="off"
     placeholder="配布された登録コード">
 
-  <button id="submit" type="submit">
+  <button id="registerButton" type="submit">
     スタッフ登録
   </button>
 
-  <div id="message" role="status"></div>
+  <div id="registerMessage" class="message"></div>
 </form>
+
+<section id="main" hidden>
+
+  <div class="card">
+    <div class="month-nav">
+      <button id="prev" aria-label="前月">‹</button>
+      <span id="monthTitle"></span>
+      <button id="next" aria-label="翌月">›</button>
+    </div>
+
+    <div id="calendar" class="calendar"></div>
+
+    <button id="todayButton" class="secondary">
+      今月に戻る
+    </button>
+
+    <div id="calendarMessage" class="message"></div>
+
+    <p class="caption">
+      日付をタップすると当番を確認できます。
+    </p>
+  </div>
+
+  <form id="editor" class="card" hidden>
+    <h3 id="selectedTitle"></h3>
+
+    <label for="staffSelect">担当者</label>
+    <select id="staffSelect" required></select>
+
+    <label for="note">備考</label>
+    <textarea id="note" rows="3"
+      maxlength="500"
+      placeholder="備考を入力"></textarea>
+
+    <p id="updateInfo" class="caption"></p>
+
+    <button id="saveButton" type="submit">
+      保存する
+    </button>
+
+    <button id="deleteButton"
+      class="delete" type="button">
+      当番を削除
+    </button>
+
+    <button id="closeButton"
+      class="secondary" type="button">
+      閉じる
+    </button>
+
+    <div id="editMessage" class="message"></div>
+  </form>
+
+</section>
 
 <script>
 const API_URL =
@@ -84,9 +222,85 @@ const API_URL =
 
 const LIFF_ID = "2012913805-yRDWjfCG";
 
-async function init() {
-  const status = document.getElementById("status");
+const $ = id => document.getElementById(id);
 
+let currentUser = null;
+let staffList = [];
+let schedule = {};
+let selectedDate = "";
+let busy = false;
+let loadVersion = 0;
+
+function todayJST() {
+  return new Date().toLocaleDateString("sv-SE", {
+    timeZone: "Asia/Tokyo"
+  });
+}
+
+const initialDate = todayJST().split("-").map(Number);
+let year = initialDate[0];
+let month = initialDate[1];
+
+function canEdit() {
+  return currentUser &&
+    ["編集者", "管理者"].includes(currentUser.role);
+}
+
+function pad(n) {
+  return String(n).padStart(2, "0");
+}
+
+function monthKey() {
+  return year + "-" + pad(month);
+}
+
+function showMessage(id, text, error = false) {
+  $(id).textContent = text;
+  $(id).style.color = error ? "#b91c1c" : "#205c43";
+}
+
+async function api(action, params = {}) {
+  const idToken = liff.getIDToken();
+
+  if (!idToken) {
+    throw new Error("LINE認証情報がありません");
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25000);
+
+  try {
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      body: JSON.stringify({
+        ...params,
+        action,
+        idToken
+      }),
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      throw new Error("通信に失敗しました");
+    }
+
+    const result = await response.json();
+
+    if (!result.success) {
+      throw new Error(result.message || "処理に失敗しました");
+    }
+
+    return result;
+
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function init() {
   try {
     await liff.init({ liffId: LIFF_ID });
 
@@ -95,99 +309,327 @@ async function init() {
       return;
     }
 
-    status.textContent = "登録状況を確認中...";
-
-    const response = await fetch(API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "text/plain;charset=UTF-8"
-      },
-      body: JSON.stringify({
-        action: "getStaffStatus",
-        idToken: liff.getIDToken()
-      })
-    });
-
-    const result = await response.json();
-
-    if (!result.success) {
-      throw new Error(result.message);
-    }
-
-    if (result.registered) {
-      status.textContent =
-        result.name + "さん、ログイン完了";
-
-      document.getElementById(
-        "registration"
-      ).hidden = true;
-
-    } else {
-      status.textContent = "LINE接続成功";
-
-      document.getElementById(
-        "registration"
-      ).hidden = false;
-    }
+    await checkStaff();
 
   } catch (e) {
-    status.textContent =
-      "接続エラー：" + e.message;
+    $("status").textContent = "接続エラー：" + e.message;
   }
 }
 
-document.getElementById("registration")
-  .addEventListener("submit", async function(e) {
+async function checkStaff() {
+  $("status").textContent = "登録状況を確認中...";
 
+  const result = await api("getStaffStatus");
+
+  if (!result.registered) {
+    currentUser = null;
+    $("status").textContent = "LINE接続成功";
+    $("registration").hidden = false;
+    $("main").hidden = true;
+    return;
+  }
+
+  currentUser = result;
+
+  $("status").textContent =
+    result.name + "さん、ログイン完了";
+
+  $("registration").hidden = true;
+
+  const list = await api("getStaffList");
+  staffList = list.staff;
+
+  const select = $("staffSelect");
+  select.replaceChildren();
+
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "担当者を選択";
+  select.appendChild(placeholder);
+
+  staffList.forEach(name => {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = name;
+    select.appendChild(option);
+  });
+
+  $("main").hidden = false;
+  await loadSchedule();
+}
+
+$("registration").addEventListener("submit", async e => {
   e.preventDefault();
 
-  const button = document.getElementById("submit");
-  const message = document.getElementById("message");
+  $("registerButton").disabled = true;
 
-  button.disabled = true;
-  message.textContent = "登録処理中...";
+  showMessage("registerMessage", "登録処理中...");
 
   try {
-    const idToken = liff.getIDToken();
-
-    if (!idToken) {
-      throw new Error("LINE認証情報を取得できません");
-    }
-
-    const response = await fetch(API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "text/plain;charset=UTF-8"
-      },
-      body: JSON.stringify({
-        action: "registerStaff",
-        idToken: idToken,
-        name: document.getElementById("name").value.trim(),
-        email: document.getElementById("email").value.trim(),
-        code: document.getElementById("code").value.trim()
-      })
+    await api("registerStaff", {
+      name: $("name").value.trim(),
+      email: $("email").value.trim(),
+      code: $("code").value.trim()
     });
 
-    const result = await response.json();
+    $("code").value = "";
 
-    if (!result.success) {
-      throw new Error(result.message);
-    }
-
-    message.style.color = "#205c43";
-    message.textContent =
-      result.name + "さんの登録が完了しました。";
-
-    document.getElementById("code").value = "";
+    await checkStaff();
 
   } catch (e) {
-    message.style.color = "#b91c1c";
-    message.textContent = "登録結果を確認してください：" + e.message;
-    button.disabled = false;
+    showMessage("registerMessage",
+      "登録結果を確認してください：" + e.message, true);
+
+    $("registerButton").disabled = false;
   }
+});
+
+async function loadSchedule() {
+  const version = ++loadVersion;
+
+  $("editor").hidden = true;
+  selectedDate = "";
+  schedule = {};
+
+  $("monthTitle").textContent =
+    year + "年" + month + "月";
+
+  $("calendar").replaceChildren();
+
+  showMessage("calendarMessage", "読み込み中...");
+
+  try {
+    const result = await api("getSchedule", {
+      month: monthKey()
+    });
+
+    if (version !== loadVersion) return;
+
+    result.schedule.forEach(item => {
+      schedule[item.date] = item;
+    });
+
+    renderCalendar();
+    showMessage("calendarMessage", "");
+
+  } catch (e) {
+    if (version !== loadVersion) return;
+
+    showMessage("calendarMessage",
+      "取得エラー：" + e.message, true);
+  }
+}
+
+function renderCalendar() {
+  const calendar = $("calendar");
+  calendar.replaceChildren();
+
+  const weekdays = ["日","月","火","水","木","金","土"];
+
+  weekdays.forEach((name, index) => {
+    const el = document.createElement("div");
+    el.className = "weekday";
+    el.textContent = name;
+
+    if (index === 0) el.classList.add("sunday");
+    if (index === 6) el.classList.add("saturday");
+
+    calendar.appendChild(el);
+  });
+
+  const firstDay = new Date(year, month - 1, 1).getDay();
+  const lastDay = new Date(year, month, 0).getDate();
+
+  for (let i = 0; i < firstDay; i++) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    calendar.appendChild(empty);
+  }
+
+  for (let day = 1; day <= lastDay; day++) {
+    const date = monthKey() + "-" + pad(day);
+    const weekday = new Date(year, month - 1, day).getDay();
+    const item = schedule[date];
+
+    const cell = document.createElement("button");
+    cell.type = "button";
+    cell.className = "day";
+
+    if (date === todayJST()) {
+      cell.classList.add("today");
+    }
+
+    if (date === selectedDate) {
+      cell.classList.add("selected");
+    }
+
+    const number = document.createElement("div");
+    number.className = "day-number";
+    number.textContent = day;
+
+    if (weekday === 0) number.classList.add("sunday");
+    if (weekday === 6) number.classList.add("saturday");
+
+    const person = document.createElement("div");
+    person.className = "assignee";
+    person.textContent = item ? item.name : "";
+
+    cell.appendChild(number);
+    cell.appendChild(person);
+
+    cell.addEventListener("click", () => {
+      if (!busy) openEditor(date);
+    });
+
+    calendar.appendChild(cell);
+  }
+}
+
+function openEditor(date) {
+  selectedDate = date;
+
+  const item = schedule[date] || {};
+  const parts = date.split("-").map(Number);
+  const weekday = ["日","月","火","水","木","金","土"][
+    new Date(parts[0], parts[1] - 1, parts[2]).getDay()
+  ];
+
+  $("selectedTitle").textContent =
+    parts[1] + "月" + parts[2] + "日（" +
+    weekday + "）の当番";
+
+  $("staffSelect").value = item.name || "";
+  $("note").value = item.note || "";
+
+  $("updateInfo").textContent = item.updatedBy
+    ? "最終更新：" + item.updatedBy + " " + item.updatedAt
+    : "未登録";
+
+  $("staffSelect").disabled = !canEdit();
+  $("note").disabled = !canEdit();
+
+  $("saveButton").hidden = !canEdit();
+  $("deleteButton").hidden = !canEdit() || !item.name;
+
+  showMessage("editMessage", "");
+
+  $("editor").hidden = false;
+  renderCalendar();
+
+  $("editor").scrollIntoView({
+    behavior: "smooth",
+    block: "nearest"
+  });
+}
+
+function setBusy(value) {
+  busy = value;
+
+  ["saveButton", "deleteButton", "prev",
+   "next", "todayButton", "closeButton"].forEach(id => {
+    $(id).disabled = value;
+  });
+
+  $("staffSelect").disabled = value || !canEdit();
+  $("note").disabled = value || !canEdit();
+}
+
+$("editor").addEventListener("submit", async e => {
+  e.preventDefault();
+
+  if (!selectedDate || !canEdit() || busy) return;
+
+  const date = selectedDate;
+
+  setBusy(true);
+  showMessage("editMessage", "保存中...");
+
+  try {
+    await api("saveSchedule", {
+      date,
+      name: $("staffSelect").value,
+      note: $("note").value.trim()
+    });
+
+    await loadSchedule();
+
+    showMessage("calendarMessage", "当番を保存しました");
+
+  } catch (e) {
+    showMessage("editMessage",
+      "保存結果を確認してください：" + e.message, true);
+
+  } finally {
+    setBusy(false);
+  }
+});
+
+$("deleteButton").addEventListener("click", async () => {
+  if (!selectedDate || !canEdit() || busy) return;
+
+  if (!confirm("この日の当番を削除しますか？")) return;
+
+  setBusy(true);
+  showMessage("editMessage", "削除中...");
+
+  try {
+    await api("deleteSchedule", {
+      date: selectedDate
+    });
+
+    await loadSchedule();
+
+    showMessage("calendarMessage", "当番を削除しました");
+
+  } catch (e) {
+    showMessage("editMessage",
+      "削除結果を確認してください：" + e.message, true);
+
+  } finally {
+    setBusy(false);
+  }
+});
+
+function changeMonth(amount) {
+  if (busy) return;
+
+  month += amount;
+
+  if (month === 0) {
+    month = 12;
+    year--;
+  }
+
+  if (month === 13) {
+    month = 1;
+    year++;
+  }
+
+  loadSchedule();
+}
+
+$("prev").addEventListener("click", () => changeMonth(-1));
+$("next").addEventListener("click", () => changeMonth(1));
+
+$("todayButton").addEventListener("click", () => {
+  if (busy) return;
+
+  const parts = todayJST().split("-").map(Number);
+
+  year = parts[0];
+  month = parts[1];
+
+  loadSchedule();
+});
+
+$("closeButton").addEventListener("click", () => {
+  $("editor").hidden = true;
+  selectedDate = "";
+  renderCalendar();
 });
 
 init();
 </script>
+
 </body>
 </html>
