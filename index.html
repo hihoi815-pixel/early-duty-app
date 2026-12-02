@@ -95,14 +95,40 @@ async function init() {
       return;
     }
 
-    const profile = await liff.getProfile();
+    status.textContent = "登録状況を確認中...";
 
-    status.textContent =
-      "LINE接続成功：" + profile.displayName;
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      body: JSON.stringify({
+        action: "getStaffStatus",
+        idToken: liff.getIDToken()
+      })
+    });
 
-    document.getElementById(
-      "registration"
-    ).hidden = false;
+    const result = await response.json();
+
+    if (!result.success) {
+      throw new Error(result.message);
+    }
+
+    if (result.registered) {
+      status.textContent =
+        result.name + "さん、ログイン完了";
+
+      document.getElementById(
+        "registration"
+      ).hidden = true;
+
+    } else {
+      status.textContent = "LINE接続成功";
+
+      document.getElementById(
+        "registration"
+      ).hidden = false;
+    }
 
   } catch (e) {
     status.textContent =
