@@ -177,6 +177,49 @@ button:focus-visible {
 
 <section id="main" hidden>
 
+  <details id="staffManagement" class="card" hidden>
+    <summary>スタッフ管理（管理者）</summary>
+    <p id="staffManagementMessage" class="message" role="status"></p>
+    <form id="addStaffForm">
+      <fieldset id="addStaffFields" disabled>
+        <legend>メンバーを追加</legend>
+        <label for="newStaffName">氏名（既存の氏名と重複しない名前）</label>
+        <input id="newStaffName" required maxlength="50" autocomplete="off">
+        <label for="newStaffRole">権限</label>
+        <select id="newStaffRole">
+          <option>編集者</option>
+          <option>閲覧者</option>
+        </select>
+        <button type="submit">追加して登録コードを発行</button>
+      </fieldset>
+    </form>
+    <form id="manageStaffForm">
+      <fieldset id="manageStaffFields" disabled>
+        <legend>登録状況の確認と利用停止</legend>
+        <label for="managedStaff">スタッフ</label>
+        <select id="managedStaff" required></select>
+        <p id="managedStaffStatus" class="caption" role="status"></p>
+        <div id="managedStaffCode" hidden>
+          <label for="registrationCode">登録コード（本人へ個別に共有）</label>
+          <input id="registrationCode" readonly>
+        </div>
+        <div id="staffDeactivation" hidden>
+          <p id="futureDuties" class="caption"></p>
+          <div id="staffHandover" hidden>
+            <label for="replacementStaff">今後の当番の引き継ぎ先</label>
+            <select id="replacementStaff"></select>
+          </div>
+          <label for="deactivationReason">利用停止の理由</label>
+          <select id="deactivationReason">
+            <option>退職</option>
+            <option>異動</option>
+          </select>
+          <button type="submit" class="delete">利用停止する</button>
+        </div>
+      </fieldset>
+    </form>
+  </details>
+
   <details class="card">
     <summary>通知設定</summary>
     <form id="notificationForm">
@@ -368,6 +411,7 @@ async function checkStaff() {
   }
 
   currentUser = result;
+  $("staffManagement").hidden = result.role !== "管理者";
   $("notificationEmail").value = result.email || "";
   $("notificationMode").value = result.notificationMode || "both";
 
@@ -446,6 +490,108 @@ $("notificationForm").addEventListener("submit", async event => {
     $("notificationSave").disabled = false;
     $("notificationMode").disabled = false;
   }
+});
+
+let managedMembers = [];
+let staffManagementBusy = false;
+
+function setStaffManagementBusy(value) {
+  staffManagementBusy = value;
+  $("addStaffFields").disabled = value;
+  $("manageStaffFields").disabled = value;
+}
+
+function fillStaffOptions(select, placeholder, members) {
+  const options = [new Option(placeholder, "")];
+  for (const member of members) {
+    options.push(new Option(member.name, member.name));
+  }
+  select.replaceChildren(...options);
+}
+
+function showManagedStaff() {
+  const member = managedMembers.find(item => item.name === $("managedStaff").value);
+  $("managedStaffStatus").textContent = member ? member.role + "・" + member.status : "";
+  $("registrationCode").value = member?.code || "";
+  $("managedStaffCode").hidden = !member?.code;
+  $("staffDeactivation").hidden = !member?.canDeactivate;
+  const dates = member?.futureDates || [];
+  $("futureDuties").textContent = dates.length
+    ? "今日以降の担当日（" + dates.length + "日） " + dates.join("、")
+    : "今日以降の担当はありません。";
+  $("staffHandover").hidden = !dates.length;
+  $("replacementStaff").required = Boolean(member?.canDeactivate && dates.length);
+  fillStaffOptions($("replacementStaff"), "引き継ぎ先を選択",
+    managedMembers.filter(other => other.status === "登録済み" && other.name !== member?.name));
+}
+
+async function loadStaffManagement(selected = "") {
+  const result = await api("readStaffManagement");
+  managedMembers = result.members;
+  fillStaffOptions($("managedStaff"), "スタッフを選択", managedMembers);
+  $("managedStaff").value = selected;
+  showManagedStaff();
+}
+
+$("staffManagement").addEventListener("toggle", async () => {
+  if (!$("staffManagement").open || staffManagementBusy || currentUser?.role !== "管理者") return;
+  setStaffManagementBusy(true);
+  showMessage("staffManagementMessage", "読み込み中...");
+  try {
+    await loadStaffManagement($("managedStaff").value);
+    showMessage("staffManagementMessage", "");
+  } catch (error) {
+    showMessage("staffManagementMessage", "読み込みに失敗しました。閉じて開き直してください：" + error.message, true);
+    staffManagementBusy = false;
+    return;
+  }
+  setStaffManagementBusy(false);
+});
+
+$("managedStaff").addEventListener("change", showManagedStaff);
+
+async function saveStaffManagement(action, params, successMessage) {
+  setStaffManagementBusy(true);
+  showMessage("staffManagementMessage", "処理中...");
+  let result;
+  try {
+    result = await api(action, params);
+    if (action === "addManagedStaff") $("addStaffForm").reset();
+    await loadStaffManagement(params.name);
+    await checkStaff();
+    showMessage("staffManagementMessage", successMessage(result));
+  } catch (error) {
+    const message = result ? successMessage(result) + " 表示の更新に失敗しました。" :
+      "結果を確認してください：" + error.message;
+    showMessage("staffManagementMessage", message, true);
+  } finally {
+    setStaffManagementBusy(false);
+  }
+}
+
+$("addStaffForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (staffManagementBusy || currentUser?.role !== "管理者") return;
+  const name = $("newStaffName").value.trim();
+  if (!name) return;
+  await saveStaffManagement("addManagedStaff", {
+    name, role: $("newStaffRole").value
+  }, result => result.name + "さんを追加しました。登録コードを本人に共有してください。");
+});
+
+$("manageStaffForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (staffManagementBusy || currentUser?.role !== "管理者") return;
+  const member = managedMembers.find(item => item.name === $("managedStaff").value);
+  if (!member?.canDeactivate) return;
+  const replacement = $("replacementStaff").value;
+  if (member.futureDates.length && !replacement) return;
+  const handover = replacement ? "今日以降の当番は「" + replacement + "」へ引き継ぎます。" : "";
+  if (!confirm(member.name + "さんの利用を停止しますか？" + handover)) return;
+  await saveStaffManagement("deactivateManagedStaff", {
+    name: member.name, status: $("deactivationReason").value, replacement
+  }, result => member.name + "さんの利用を停止しました。" +
+    (result.reassigned ? result.reassigned + "件の当番を引き継ぎました。" : ""));
 });
 
 async function loadSchedule(successMessage = "", messageIsError = false) {
