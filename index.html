@@ -61,6 +61,7 @@ button:disabled {
 }
 .month-nav button {
   width: 44px;
+  min-height: 44px;
   margin: 0;
 }
 #monthTitle {
@@ -128,6 +129,17 @@ button:disabled {
   color: #68756e;
   font-size: 13px;
 }
+button:focus-visible {
+  outline: 2px solid #205c43;
+  outline-offset: 2px;
+}
+@media (max-width: 480px) {
+  body { padding: 8px; }
+  .card { padding: 10px; }
+  .calendar { gap: 2px; }
+  .day, .empty { min-height: 60px; }
+  .assignee { margin-top: 4px; }
+}
 </style>
 </head>
 
@@ -135,7 +147,7 @@ button:disabled {
 
 <h2>放射線治療室 早出当番表</h2>
 
-<div id="status" class="card">
+<div id="status" class="card" role="status">
   LINE接続確認中...
 </div>
 
@@ -159,12 +171,33 @@ button:disabled {
     スタッフ登録
   </button>
 
-  <div id="registerMessage" class="message"></div>
+  <div id="registerMessage" class="message" role="status"></div>
 </form>
 
 <section id="main" hidden>
 
+  <details class="card">
+    <summary>通知設定</summary>
+    <form id="notificationForm">
+      <label for="notificationMode">通知方法</label>
+      <select id="notificationMode" required>
+        <option value="line">LINEのみ</option>
+        <option value="both">LINE＋メール</option>
+      </select>
+      <button id="notificationSave" type="submit">通知設定を保存</button>
+      <p id="notificationMessage" class="message" role="status"></p>
+    </form>
+  </details>
+
   <div class="card">
+    <button id="bulkStart" class="secondary" type="button" hidden>複数日をまとめて登録</button>
+    <div id="bulkControls" hidden>
+      <label for="bulkStaff">まとめて登録する担当者</label>
+      <select id="bulkStaff"></select>
+      <p id="bulkMessage" class="message" role="status"></p>
+      <button id="bulkSave" type="button" disabled>選んだ日を確定</button>
+      <button id="bulkCancel" class="secondary" type="button">まとめて登録を終了</button>
+    </div>
     <div class="month-nav">
       <button id="prev" aria-label="前月">‹</button>
       <span id="monthTitle"></span>
@@ -177,7 +210,7 @@ button:disabled {
       今月に戻る
     </button>
 
-    <div id="calendarMessage" class="message"></div>
+    <div id="calendarMessage" class="message" role="status"></div>
 
     <p class="caption">
       日付をタップすると当番を確認できます。
@@ -211,7 +244,7 @@ button:disabled {
       閉じる
     </button>
 
-    <div id="editMessage" class="message"></div>
+    <div id="editMessage" class="message" role="status"></div>
   </form>
 
 </section>
@@ -230,6 +263,7 @@ let schedule = {};
 let selectedDate = "";
 let busy = false;
 let loadVersion = 0;
+const bulkDates = new Set();
 
 function todayJST() {
   return new Date().toLocaleDateString("sv-SE", {
@@ -330,6 +364,7 @@ async function checkStaff() {
   }
 
   currentUser = result;
+  $("notificationMode").value = result.notificationMode || "both";
 
   $("status").textContent =
     result.name + "さん、ログイン完了";
@@ -354,6 +389,8 @@ async function checkStaff() {
     select.appendChild(option);
   });
 
+  $("bulkStaff").replaceChildren(...Array.from(select.options, option => option.cloneNode(true)));
+  $("bulkStart").hidden = !canEdit();
   $("main").hidden = false;
   await loadSchedule();
 }
@@ -384,12 +421,32 @@ $("registration").addEventListener("submit", async e => {
   }
 });
 
-async function loadSchedule() {
+$("notificationForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const mode = $("notificationMode").value;
+  $("notificationSave").disabled = true;
+  $("notificationMode").disabled = true;
+  showMessage("notificationMessage", "保存中...");
+  try {
+    const result = await api("setNotificationMode", { mode });
+    $("notificationMode").value = result.notificationMode;
+    showMessage("notificationMessage", "通知設定を保存しました");
+  } catch (error) {
+    showMessage("notificationMessage", "通知設定の保存結果を確認してください：" + error.message, true);
+  } finally {
+    $("notificationSave").disabled = false;
+    $("notificationMode").disabled = false;
+  }
+});
+
+async function loadSchedule(successMessage = "", messageIsError = false) {
   const version = ++loadVersion;
 
   $("editor").hidden = true;
   selectedDate = "";
   schedule = {};
+  bulkDates.clear();
+  updateBulkMessage();
 
   $("monthTitle").textContent =
     year + "年" + month + "月";
@@ -405,18 +462,19 @@ async function loadSchedule() {
 
     if (version !== loadVersion) return;
 
-    result.schedule.forEach(item => {
+    result.schedule.filter(item => item.name).forEach(item => {
       schedule[item.date] = item;
     });
 
     renderCalendar();
-    showMessage("calendarMessage", "");
+    showMessage("calendarMessage", successMessage, messageIsError);
 
   } catch (e) {
     if (version !== loadVersion) return;
 
     showMessage("calendarMessage",
-      "取得エラー：" + e.message, true);
+      [successMessage, "当番表の再取得に失敗しました：" + e.message]
+        .filter(Boolean).join("\n"), true);
   }
 }
 
@@ -439,6 +497,8 @@ function renderCalendar() {
 
   const firstDay = new Date(year, month - 1, 1).getDay();
   const lastDay = new Date(year, month, 0).getDate();
+  const today = todayJST();
+  const selecting = !$("bulkControls").hidden;
 
   for (let i = 0; i < firstDay; i++) {
     const empty = document.createElement("div");
@@ -454,12 +514,18 @@ function renderCalendar() {
     const cell = document.createElement("button");
     cell.type = "button";
     cell.className = "day";
+    cell.setAttribute("aria-label",
+      month + "月" + day + "日、" + (item ? item.name : "当番未登録"));
+    const selected = selecting ? bulkDates.has(date) : date === selectedDate;
+    cell.setAttribute("aria-pressed", String(selected));
+    cell.disabled = selecting && (Boolean(item) || !$("bulkStaff").value);
 
-    if (date === todayJST()) {
+    if (date === today) {
       cell.classList.add("today");
+      cell.setAttribute("aria-current", "date");
     }
 
-    if (date === selectedDate) {
+    if (selected) {
       cell.classList.add("selected");
     }
 
@@ -478,12 +544,76 @@ function renderCalendar() {
     cell.appendChild(person);
 
     cell.addEventListener("click", () => {
-      if (!busy) openEditor(date);
+      if (busy) return;
+      if (!selecting) {
+        openEditor(date);
+        return;
+      }
+      if (bulkDates.has(date)) bulkDates.delete(date);
+      else bulkDates.add(date);
+      cell.classList.toggle("selected", bulkDates.has(date));
+      cell.setAttribute("aria-pressed", String(bulkDates.has(date)));
+      updateBulkMessage();
     });
 
     calendar.appendChild(cell);
   }
 }
+
+function updateBulkMessage() {
+  $("bulkMessage").textContent = $("bulkStaff").value
+    ? "未登録の日付をタップしてください。選択中 " + bulkDates.size + " 日"
+    : "担当者を選んでください。";
+  $("bulkSave").disabled = busy || bulkDates.size === 0;
+}
+
+function endBulk() {
+  $("bulkControls").hidden = true;
+  $("bulkStart").hidden = !canEdit();
+  $("bulkStaff").value = "";
+  bulkDates.clear();
+  updateBulkMessage();
+}
+
+$("bulkStart").addEventListener("click", () => {
+  if (busy || !canEdit()) return;
+  selectedDate = "";
+  $("editor").hidden = true;
+  $("bulkStart").hidden = true;
+  $("bulkControls").hidden = false;
+  updateBulkMessage();
+  if ($("calendar").children.length) renderCalendar();
+  $("bulkStaff").focus();
+});
+
+$("bulkStaff").addEventListener("change", () => {
+  bulkDates.clear();
+  updateBulkMessage();
+  if ($("calendar").children.length) renderCalendar();
+});
+$("bulkCancel").addEventListener("click", () => {
+  endBulk();
+  if ($("calendar").children.length) renderCalendar();
+  $("bulkStart").focus();
+});
+$("bulkSave").addEventListener("click", async () => {
+  const name = $("bulkStaff").value;
+  if (busy || !canEdit() || !name || !bulkDates.size) return;
+  const dates = Array.from(bulkDates).sort();
+  setBusy(true);
+  updateBulkMessage();
+  showMessage("bulkMessage", "選んだ日を登録中...");
+  try {
+    const result = await api("createScheduleBatch", { dates, name });
+    endBulk();
+    await loadSchedule(result.count + "日分の当番を登録しました。");
+  } catch (e) {
+    await loadSchedule("登録結果を当番表で確認してください：" + e.message, true);
+  } finally {
+    setBusy(false);
+    updateBulkMessage();
+  }
+});
 
 function openEditor(date) {
   selectedDate = date;
@@ -525,8 +655,8 @@ function openEditor(date) {
 function setBusy(value) {
   busy = value;
 
-  ["saveButton", "deleteButton", "prev",
-   "next", "todayButton", "closeButton"].forEach(id => {
+  ["saveButton", "deleteButton", "prev", "next", "todayButton",
+   "closeButton", "bulkStart", "bulkStaff", "bulkCancel"].forEach(id => {
     $(id).disabled = value;
   });
 
@@ -551,9 +681,7 @@ $("editor").addEventListener("submit", async e => {
       note: $("note").value.trim()
     });
 
-    await loadSchedule();
-
-    showMessage("calendarMessage", "当番を保存しました");
+    await loadSchedule("当番を保存しました");
 
   } catch (e) {
     showMessage("editMessage",
@@ -577,9 +705,7 @@ $("deleteButton").addEventListener("click", async () => {
       date: selectedDate
     });
 
-    await loadSchedule();
-
-    showMessage("calendarMessage", "当番を削除しました");
+    await loadSchedule("当番を削除しました");
 
   } catch (e) {
     showMessage("editMessage",
