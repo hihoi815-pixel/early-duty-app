@@ -177,6 +177,12 @@ button:focus-visible {
 
 <section id="main" hidden>
 
+  <details id="workLinks" class="card">
+    <summary>放射線治療業務用リンク集</summary>
+    <p id="workLinksMessage" class="message" role="status"></p>
+    <ul id="workLinksList"></ul>
+  </details>
+
   <details id="staffManagement" class="card" hidden>
     <summary>スタッフ管理（管理者）</summary>
     <p id="staffManagementMessage" class="message" role="status"></p>
@@ -441,8 +447,40 @@ async function checkStaff() {
   $("bulkStaff").replaceChildren(...Array.from(select.options, option => option.cloneNode(true)));
   $("bulkStart").hidden = !canEdit();
   $("main").hidden = false;
+  if (new URLSearchParams(window.location.search).get("view") === "work-links") {
+    $("workLinks").open = true;
+  }
   await loadSchedule();
 }
+
+let workLinksVersion = 0;
+$("workLinks").addEventListener("toggle", async () => {
+  const version = ++workLinksVersion;
+  const list = $("workLinksList");
+  list.replaceChildren();
+  if (!$("workLinks").open || !currentUser) return;
+  showMessage("workLinksMessage", "読み込み中...");
+  try {
+    const result = await api("getWorkLinks");
+    if (version !== workLinksVersion || !$("workLinks").open) return;
+    for (const tool of result.links) {
+      const item = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = tool.url;
+      link.rel = "noreferrer";
+      link.textContent = tool.title;
+      const description = document.createElement("p");
+      description.className = "caption";
+      description.textContent = tool.description;
+      item.append(link, description);
+      list.appendChild(item);
+    }
+    showMessage("workLinksMessage", "");
+  } catch (error) {
+    if (version !== workLinksVersion || !$("workLinks").open) return;
+    showMessage("workLinksMessage", "リンク集を開けませんでした：" + error.message, true);
+  }
+});
 
 $("registration").addEventListener("submit", async e => {
   e.preventDefault();
