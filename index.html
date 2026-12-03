@@ -158,9 +158,10 @@ button:focus-visible {
   <input id="name" required
     placeholder="登録対象の姓を入力">
 
-  <label for="email">メールアドレス</label>
-  <input id="email" type="email" required
+  <label for="email">メールアドレス（任意）</label>
+  <input id="email" type="email" autocomplete="email" maxlength="254"
     placeholder="example@gmail.com">
+  <p class="caption">登録後に「通知設定」から追加できます。</p>
 
   <label for="code">登録コード</label>
   <input id="code" type="password" required
@@ -179,6 +180,9 @@ button:focus-visible {
   <details class="card">
     <summary>通知設定</summary>
     <form id="notificationForm">
+      <label for="notificationEmail">メールアドレス（任意）</label>
+      <input id="notificationEmail" type="email" autocomplete="email" maxlength="254"
+        placeholder="example@gmail.com">
       <label for="notificationMode">通知方法</label>
       <select id="notificationMode" required>
         <option value="line">LINEのみ</option>
@@ -364,6 +368,7 @@ async function checkStaff() {
   }
 
   currentUser = result;
+  $("notificationEmail").value = result.email || "";
   $("notificationMode").value = result.notificationMode || "both";
 
   $("status").textContent =
@@ -424,16 +429,20 @@ $("registration").addEventListener("submit", async e => {
 $("notificationForm").addEventListener("submit", async event => {
   event.preventDefault();
   const mode = $("notificationMode").value;
+  const email = $("notificationEmail").value.trim();
+  $("notificationEmail").disabled = true;
   $("notificationSave").disabled = true;
   $("notificationMode").disabled = true;
   showMessage("notificationMessage", "保存中...");
   try {
-    const result = await api("setNotificationMode", { mode });
+    const result = await api("setNotificationMode", { mode, email });
+    $("notificationEmail").value = result.email || "";
     $("notificationMode").value = result.notificationMode;
     showMessage("notificationMessage", "通知設定を保存しました");
   } catch (error) {
     showMessage("notificationMessage", "通知設定の保存結果を確認してください：" + error.message, true);
   } finally {
+    $("notificationEmail").disabled = false;
     $("notificationSave").disabled = false;
     $("notificationMode").disabled = false;
   }
