@@ -559,7 +559,7 @@ async function saveStaffManagement(action, params, successMessage) {
     if (action === "addManagedStaff") $("addStaffForm").reset();
     await loadStaffManagement(params.name);
     await checkStaff();
-    showMessage("staffManagementMessage", successMessage(result));
+    showMessage("staffManagementMessage", successMessage(result), result.lineAccepted === false);
   } catch (error) {
     const message = result ? successMessage(result) + " 表示の更新に失敗しました。" :
       "結果を確認してください：" + error.message;
@@ -576,7 +576,11 @@ $("addStaffForm").addEventListener("submit", async event => {
   if (!name) return;
   await saveStaffManagement("addManagedStaff", {
     name, role: $("newStaffRole").value
-  }, result => result.name + "さんを追加しました。登録コードを本人に共有してください。");
+  }, result => result.name + "さんを追加しました。" +
+    (result.lineAccepted
+      ? "登録コードをあなたのLINEに送信しました。"
+      : "LINEに送信できませんでした。画面の登録コードを確認してください。") +
+    "登録コードは本人に個別に渡してください。");
 });
 
 $("manageStaffForm").addEventListener("submit", async event => {
