@@ -467,8 +467,18 @@ $("workLinks").addEventListener("toggle", async () => {
       const item = document.createElement("li");
       const link = document.createElement("a");
       link.href = tool.url;
-      link.rel = "noreferrer";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
       link.textContent = tool.title;
+      link.addEventListener("click", event => {
+        if (!liff.isInClient()) return;
+        try {
+          liff.openWindow({ url: link.href, external: true });
+          event.preventDefault();
+        } catch {
+          // Use the anchor's normal behavior if the LINE client cannot open it.
+        }
+      });
       const description = document.createElement("p");
       description.className = "caption";
       description.textContent = tool.description;
