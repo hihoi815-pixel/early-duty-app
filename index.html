@@ -100,6 +100,7 @@ button:disabled {
   margin-top: 8px;
   overflow-wrap: anywhere;
 }
+.meeting-mark { color: #945400; font-size: 11px; }
 .sunday { color: #c24141; }
 .saturday { color: #3568a0; }
 .today {
@@ -272,6 +273,8 @@ button:focus-visible {
 
   <form id="editor" class="card" hidden>
     <h3 id="selectedTitle"></h3>
+    <p id="meetingStatus" class="caption"></p>
+    <button id="meetingButton" class="secondary" type="button" hidden></button>
 
     <label for="staffSelect">担当者</label>
     <select id="staffSelect" required></select>
@@ -313,6 +316,8 @@ const $ = id => document.getElementById(id);
 let currentUser = null;
 let staffList = [];
 let schedule = {};
+let meetingDates = new Set();
+let meetingAvailable = false;
 let selectedDate = "";
 let busy = false;
 let loadVersion = 0;
@@ -652,6 +657,8 @@ async function loadSchedule(successMessage = "", messageIsError = false) {
   $("editor").hidden = true;
   selectedDate = "";
   schedule = {};
+  meetingDates.clear();
+  meetingAvailable = false;
   bulkDates.clear();
   updateBulkMessage();
 
@@ -672,6 +679,8 @@ async function loadSchedule(successMessage = "", messageIsError = false) {
     result.schedule.filter(item => item.name).forEach(item => {
       schedule[item.date] = item;
     });
+    meetingAvailable = Array.isArray(result.meetingDates);
+    meetingDates = new Set(result.meetingDates || []);
 
     renderCalendar();
     showMessage("calendarMessage", successMessage, messageIsError);
@@ -722,7 +731,8 @@ function renderCalendar() {
     cell.type = "button";
     cell.className = "day";
     cell.setAttribute("aria-label",
-      month + "月" + day + "日、" + (item ? item.name : "当番未登録"));
+      month + "月" + day + "日、" + (item ? item.name : "当番未登録") +
+      (meetingDates.has(date) ? "、治療ミーティング" : ""));
     const selected = selecting ? bulkDates.has(date) : date === selectedDate;
     cell.setAttribute("aria-pressed", String(selected));
     cell.disabled = selecting && (Boolean(item) || !$("bulkStaff").value);
@@ -749,6 +759,12 @@ function renderCalendar() {
 
     cell.appendChild(number);
     cell.appendChild(person);
+    if (meetingDates.has(date)) {
+      const meeting = document.createElement("div");
+      meeting.className = "meeting-mark";
+      meeting.textContent = "会議";
+      cell.appendChild(meeting);
+    }
 
     cell.addEventListener("click", () => {
       if (busy) return;
@@ -836,6 +852,11 @@ function openEditor(date) {
     weekday + "）の当番";
 
   $("staffSelect").value = item.name || "";
+  const hasMeeting = meetingDates.has(date);
+  $("meetingStatus").hidden = !hasMeeting;
+  $("meetingStatus").textContent = hasMeeting ? "治療ミーティングあり" : "";
+  $("meetingButton").hidden = !canEdit() || !meetingAvailable;
+  $("meetingButton").textContent = hasMeeting ? "治療ミーティングを取り消す" : "治療ミーティングを登録";
   $("note").value = item.note || "";
 
   $("updateInfo").textContent = item.updatedBy
@@ -862,7 +883,7 @@ function openEditor(date) {
 function setBusy(value) {
   busy = value;
 
-  ["saveButton", "deleteButton", "prev", "next", "todayButton",
+  ["saveButton", "deleteButton", "meetingButton", "prev", "next", "todayButton",
    "closeButton", "bulkStart", "bulkStaff", "bulkCancel"].forEach(id => {
     $(id).disabled = value;
   });
@@ -870,6 +891,23 @@ function setBusy(value) {
   $("staffSelect").disabled = value || !canEdit();
   $("note").disabled = value || !canEdit();
 }
+
+$("meetingButton").addEventListener("click", async () => {
+  if (!selectedDate || !canEdit() || busy || !meetingAvailable) return;
+  const date = selectedDate;
+  const scheduled = !meetingDates.has(date);
+  if (!scheduled && !confirm("この日の治療ミーティングを取り消しますか？")) return;
+  setBusy(true);
+  showMessage("editMessage", "処理中...");
+  try {
+    await api("setTreatmentMeeting", { date, scheduled });
+    await loadSchedule(scheduled ? "治療ミーティングを登録しました" : "治療ミーティングを取り消しました");
+  } catch (error) {
+    showMessage("editMessage", "治療ミーティングの保存結果を確認してください：" + error.message, true);
+  } finally {
+    setBusy(false);
+  }
+});
 
 $("editor").addEventListener("submit", async e => {
   e.preventDefault();
