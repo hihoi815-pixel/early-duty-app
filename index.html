@@ -100,7 +100,7 @@ button:disabled {
   margin-top: 8px;
   overflow-wrap: anywhere;
 }
-.meeting-mark { color: #945400; font-size: 11px; }
+.meeting-mark { color: #945400; font-size: 11px; overflow-wrap: anywhere; }
 .sunday { color: #c24141; }
 .saturday { color: #3568a0; }
 .today {
@@ -762,7 +762,7 @@ function renderCalendar() {
     if (meetingDates.has(date)) {
       const meeting = document.createElement("div");
       meeting.className = "meeting-mark";
-      meeting.textContent = "会議";
+      meeting.textContent = "ミーティング";
       cell.appendChild(meeting);
     }
 
