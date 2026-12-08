@@ -101,6 +101,12 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 .meeting-mark { color: #945400; font-size: 11px; overflow-wrap: anywhere; }
+.note-mark { color: #18515e; font-size: 11px; overflow-wrap: anywhere; }
+.calendar-notes { margin-top: 1rem; border-top: 1px solid #dce4e8; padding-top: 0.75rem; }
+.calendar-notes h3 { margin: 0 0 0.5rem; }
+.calendar-notes ul { list-style: none; padding: 0; margin: 0; }
+.calendar-notes li { padding: 0.65rem 0; border-bottom: 1px solid #dce4e8; }
+.calendar-note-text { margin: 0.2rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sunday { color: #c24141; }
 .saturday { color: #3568a0; }
 .today {
@@ -259,6 +265,11 @@ button:focus-visible {
     </div>
 
     <div id="calendar" class="calendar"></div>
+
+    <section id="calendarNotes" class="calendar-notes" aria-labelledby="calendarNotesTitle" hidden>
+      <h3 id="calendarNotesTitle">備考一覧</h3>
+      <ul id="calendarNotesList"></ul>
+    </section>
 
     <button id="todayButton" class="secondary">
       今月に戻る
@@ -666,6 +677,8 @@ async function loadSchedule(successMessage = "", messageIsError = false) {
     year + "年" + month + "月";
 
   $("calendar").replaceChildren();
+  $("calendarNotes").hidden = true;
+  $("calendarNotesList").replaceChildren();
 
   showMessage("calendarMessage", "読み込み中...");
 
@@ -683,6 +696,7 @@ async function loadSchedule(successMessage = "", messageIsError = false) {
     meetingDates = new Set(result.meetingDates || []);
 
     renderCalendar();
+    renderCalendarNotes();
     showMessage("calendarMessage", successMessage, messageIsError);
 
   } catch (e) {
@@ -692,6 +706,26 @@ async function loadSchedule(successMessage = "", messageIsError = false) {
       [successMessage, "当番表の再取得に失敗しました：" + e.message]
         .filter(Boolean).join("\n"), true);
   }
+}
+
+function renderCalendarNotes() {
+  const notes = Object.values(schedule)
+    .filter(item => item.note?.trim())
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const list = $("calendarNotesList");
+  list.replaceChildren();
+  for (const item of notes) {
+    const [, month, day] = item.date.split("-").map(Number);
+    const entry = document.createElement("li");
+    const heading = document.createElement("strong");
+    heading.textContent = month + "月" + day + "日　" + item.name;
+    const content = document.createElement("p");
+    content.className = "calendar-note-text";
+    content.textContent = item.note;
+    entry.append(heading, content);
+    list.appendChild(entry);
+  }
+  $("calendarNotes").hidden = notes.length === 0;
 }
 
 function renderCalendar() {
@@ -732,7 +766,8 @@ function renderCalendar() {
     cell.className = "day";
     cell.setAttribute("aria-label",
       month + "月" + day + "日、" + (item ? item.name : "当番未登録") +
-      (meetingDates.has(date) ? "、治療ミーティング" : ""));
+      (meetingDates.has(date) ? "、治療ミーティング" : "") +
+      (item?.note?.trim() ? "、備考あり" : ""));
     const selected = selecting ? bulkDates.has(date) : date === selectedDate;
     cell.setAttribute("aria-pressed", String(selected));
     cell.disabled = selecting && (Boolean(item) || !$("bulkStaff").value);
@@ -759,6 +794,12 @@ function renderCalendar() {
 
     cell.appendChild(number);
     cell.appendChild(person);
+    if (item?.note?.trim()) {
+      const note = document.createElement("div");
+      note.className = "note-mark";
+      note.textContent = "備考あり";
+      cell.appendChild(note);
+    }
     if (meetingDates.has(date)) {
       const meeting = document.createElement("div");
       meeting.className = "meeting-mark";
