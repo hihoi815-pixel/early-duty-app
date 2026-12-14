@@ -244,6 +244,13 @@ button:focus-visible {
         <option value="line">LINEのみ</option>
         <option value="both">LINE＋メール</option>
       </select>
+      <div id="dutyScopeSettings" hidden>
+        <label for="dutyScope">早出当番の通知対象</label>
+        <select id="dutyScope">
+          <option value="own">自分の担当日のみ</option>
+          <option value="all">毎回、翌日の担当者を通知</option>
+        </select>
+      </div>
       <button id="notificationSave" type="submit">通知設定を保存</button>
       <p id="notificationMessage" class="message" role="status"></p>
     </form>
@@ -436,6 +443,8 @@ async function checkStaff() {
   $("staffManagement").hidden = result.role !== "管理者";
   $("notificationEmail").value = result.email || "";
   $("notificationMode").value = result.notificationMode || "both";
+  $("dutyScopeSettings").hidden = !result.dutyScope;
+  $("dutyScope").value = result.dutyScope || "own";
 
   $("status").textContent =
     result.name + "さん、ログイン完了";
@@ -541,11 +550,15 @@ $("notificationForm").addEventListener("submit", async event => {
   $("notificationEmail").disabled = true;
   $("notificationSave").disabled = true;
   $("notificationMode").disabled = true;
+  $("dutyScope").disabled = true;
   showMessage("notificationMessage", "保存中...");
   try {
-    const result = await api("setNotificationMode", { mode, email });
+    const params = { mode, email };
+    if (!$("dutyScopeSettings").hidden) params.dutyScope = $("dutyScope").value;
+    const result = await api("setNotificationMode", params);
     $("notificationEmail").value = result.email || "";
     $("notificationMode").value = result.notificationMode;
+    if (result.dutyScope) $("dutyScope").value = result.dutyScope;
     showMessage("notificationMessage", "通知設定を保存しました");
   } catch (error) {
     showMessage("notificationMessage", "通知設定の保存結果を確認してください：" + error.message, true);
@@ -553,6 +566,7 @@ $("notificationForm").addEventListener("submit", async event => {
     $("notificationEmail").disabled = false;
     $("notificationSave").disabled = false;
     $("notificationMode").disabled = false;
+    $("dutyScope").disabled = false;
   }
 });
 
