@@ -190,6 +190,15 @@ button:focus-visible {
     <ul id="workLinksList"></ul>
   </details>
 
+  <details id="monthlyPanel" class="card" hidden>
+    <summary style="cursor:pointer;padding:12px 0;font-weight:bold">翌月のシフト確定（管理者）</summary>
+    <p class="caption">表示中の月にかかわらず、日本時間の翌月が対象です。担当がない方にも0回とお知らせします。送信済みの方には再送しません。</p>
+    <button type="button" class="secondary" id="monthlyCheck">送信内容・状況を確認</button>
+    <p id="monthlyStatus" role="status" style="white-space:pre-line"></p>
+    <div id="monthlyRows" style="overflow-wrap:anywhere"></div>
+    <button type="button" id="monthlySend" hidden></button>
+  </details>
+
   <details id="staffManagement" class="card" hidden>
     <summary>スタッフ管理（管理者）</summary>
     <p id="staffManagementMessage" class="message" role="status"></p>
@@ -440,6 +449,7 @@ async function checkStaff() {
   }
 
   currentUser = result;
+  $("monthlyPanel").hidden = result.role !== "管理者";
   $("staffManagement").hidden = result.role !== "管理者";
   $("notificationEmail").value = result.email || "";
   $("notificationMode").value = result.notificationMode || "both";
@@ -571,6 +581,46 @@ $("notificationForm").addEventListener("submit", async event => {
 });
 
 let managedMembers = [];
+async function monthlyPreview(snapshot) {
+  if (currentUser?.role !== "管理者" || $("monthlyCheck").disabled) return;
+  const send = $("monthlySend");
+  const rows = $("monthlyRows");
+  $("monthlyCheck").disabled = true;
+  send.hidden = true;
+  rows.replaceChildren();
+  showMessage("monthlyStatus", snapshot ? "送信中です。画面を閉じずにお待ちください。" : "確認中…");
+  try {
+    const r = await api(snapshot ? "sendMonthlyShift" : "previewMonthlyShift", {snapshot});
+    const todo = r.people.filter(p => ["未通知","失敗","要再確認"].includes(p.state));
+    const done = r.people.filter(p => p.state === "送信済み").length;
+    const blocked = r.people.length - done - todo.length;
+    const info = r.month + "　担当日数 " + r.days + "日　出勤 " + r.time +
+      "\n送信済み " + done + "人 ／ 未完了 " + todo.length + "人 ／ 送信不可 " + blocked + "人";
+    showMessage("monthlyStatus", info + "\n" + (r.warning || (todo.length ? "以下は現在の当番表です。送信対象と日付をご確認ください。" : "送信対象はありません。")), !!r.warning || !!blocked || (!!snapshot && !!todo.length));
+    for (const p of r.people) {
+      const line = document.createElement("p");
+      line.style.cssText = "border-top:1px solid #dce4e8;padding-top:10px;white-space:pre-line;line-height:1.6";
+      line.textContent = p.name + "　" + p.state + "\n" + (p.dates.join("、") || "担当なし") + "（計" + p.dates.length + "回）";
+      rows.appendChild(line);
+    }
+    if (!r.warning && todo.length) {
+      send.textContent = (r.started ? "未完了分のみ送信" : "シフト確定・LINE通知") + "（" + todo.length + "人）";
+      send.onclick = () => {
+        if (confirm(r.month + "の早出当番を次の方に個別LINEで送ります。\n" + todo.map(p => p.name).join("、") + "\n担当日と送信先を確認しましたか？")) monthlyPreview(r.snapshot);
+      };
+      send.hidden = false;
+    }
+  } catch (e) {
+    showMessage("monthlyStatus", e.message + "\n「送信内容・状況を確認」で最新の状態を確認してください。", true);
+  } finally {
+    $("monthlyCheck").disabled = false;
+  }
+}
+$("monthlyCheck").onclick = () => monthlyPreview();
+$("monthlyPanel").addEventListener("toggle", () => {
+  if ($("monthlyPanel").open) monthlyPreview();
+});
+
 let staffManagementBusy = false;
 
 function setStaffManagementBusy(value) {
